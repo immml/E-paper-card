@@ -27,18 +27,23 @@ static uint32_t g_blink_ms;
 static void esp_run(void)
 {
     funDigitalWrite(PIN_ESP_BOOT, FUN_LOW);
+    /* DCDC1 supplies the ESP32 3V3 rail; EN alone cannot power it. */
+    pmic_set_esp_power(true);
+    Delay_Ms(10);
     funDigitalWrite(PIN_ESP_EN, FUN_LOW);
 }
 
 static void esp_off(void)
 {
     funDigitalWrite(PIN_ESP_EN, FUN_HIGH);
+    pmic_set_esp_power(false);
 }
 
 static void esp_rom_rescue(void)
 {
     funDigitalWrite(PIN_ESP_EN, FUN_HIGH);
     funDigitalWrite(PIN_ESP_BOOT, FUN_HIGH);
+    pmic_set_esp_power(true);
     Delay_Ms(100);
     funDigitalWrite(PIN_ESP_EN, FUN_LOW);
 }
@@ -137,11 +142,12 @@ int main(void)
     funDigitalWrite(PIN_MOTOR, FUN_LOW);
     funPinMode(PIN_ESP_EN, GPIO_Speed_10MHz | GPIO_CNF_OUT_PP);
     funPinMode(PIN_ESP_BOOT, GPIO_Speed_10MHz | GPIO_CNF_OUT_PP);
-    esp_off();
-    funDigitalWrite(PIN_ESP_BOOT, FUN_LOW);
 
+    /* The PMIC bus must be ready before touching DCDC1 during power-off. */
     ws2812_init();
     soft_i2c_init();
+    esp_off();
+    funDigitalWrite(PIN_ESP_BOOT, FUN_LOW);
     i2c_slave_init();
 
     uint32_t now_ms = 0;
