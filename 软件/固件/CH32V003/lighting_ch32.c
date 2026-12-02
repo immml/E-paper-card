@@ -143,16 +143,35 @@ int main(void)
     funPinMode(PIN_ESP_EN, GPIO_Speed_10MHz | GPIO_CNF_OUT_PP);
     funPinMode(PIN_ESP_BOOT, GPIO_Speed_10MHz | GPIO_CNF_OUT_PP);
 
-    /* The PMIC bus must be ready before touching DCDC1 during power-off. */
+    /* The PMIC bus must be ready before touching DCDC1. */
     ws2812_init();
     soft_i2c_init();
-    esp_off();
+    pmic_enable_fuel_gauge();
+
+    bool usb_present = false;
+    for (uint8_t attempt = 0; attempt < 3; ++attempt) {
+        if (pmic_read_status(&g_pmic)) {
+            usb_present = g_pmic.vbus_good;
+            break;
+        }
+        Delay_Ms(10);
+    }
+    Delay_Ms(5); /* let the power-key pull-up settle */
     funDigitalWrite(PIN_ESP_BOOT, FUN_LOW);
+    /* Kpower reads high when released; USB without a key press auto-boots. */
+    if (usb_present && funDigitalRead(PIN_KPOWER)) {
+        esp_run();
+    } else {
+        esp_off();
+    }
     i2c_slave_init();
 
     uint32_t now_ms = 0;
     keys_init(&g_keys, now_ms);
-    power_fsm_init(&g_fsm, false);
+    power_fsm_init(&g_fsm, usb_present);
+    if (usb_present) {
+        g_fsm.state = PWR_BOOTING;
+    }
     g_last_stable = 0;
 
     while (1) {

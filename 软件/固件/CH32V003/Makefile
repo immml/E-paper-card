@@ -12,3 +12,17 @@ EXTRA_CFLAGS += -I. -Isrc -Isrc/drv
 include $(CH32FUN)/ch32fun.mk
 
 clean : cv_clean
+
+# Requires a WCH-LinkE on SWIO (PD1) and minichlink on PATH.
+MINICHLINK ?= C:/Users/immml/develop/ch32v003fun/minichlink/minichlink.exe
+
+info :
+	$(MINICHLINK) -i
+
+flash : $(TARGET).bin
+	$(MINICHLINK) -w $(TARGET).bin flash -b
+
+recover :
+	$(MINICHLINK) -u -b
+
+.PHONY: clean info flash recover
