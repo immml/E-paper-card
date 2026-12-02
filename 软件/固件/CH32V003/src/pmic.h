@@ -17,5 +17,7 @@ typedef struct {
 bool pmic_read_status(pmic_status_t *status);
 /* Enables the fuel gauge (REG 0x18 bit 3) so REG 0xA4 becomes meaningful. */
 bool pmic_enable_fuel_gauge(void);
+/* ESP32 3V3 rail: DCDC1 REG 0x82 set to 3.3V (0x12) and REG 0x80 bit0. */
+bool pmic_set_esp_power(bool enable);
 
 #endif
