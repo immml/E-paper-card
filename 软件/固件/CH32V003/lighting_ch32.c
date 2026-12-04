@@ -36,8 +36,9 @@ static void esp_run(void)
 
 static void esp_off(void)
 {
+    /* Keep DCDC1 enabled: the existing board routes Kpower/K1-K4 pull-ups
+     * and the off-state RGB supply from the same 3V3 domain. */
     funDigitalWrite(PIN_ESP_EN, FUN_HIGH);
-    pmic_set_esp_power(false);
 }
 
 static void esp_rom_rescue(void)

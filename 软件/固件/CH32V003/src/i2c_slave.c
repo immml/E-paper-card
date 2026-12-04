@@ -30,6 +30,8 @@ void i2c_slave_init(void)
     I2C1->OADDR2 = 0;
     I2C1->CKCFGR = (uint16_t)((FUNCONF_SYSTEM_CORE_CLOCK / 1000000u) / 2u);
     I2C1->CTLR1 = I2C_CTLR1_ACK | I2C_CTLR1_PE;
+    I2C1->CTLR2 = (uint16_t)(FUNCONF_SYSTEM_CORE_CLOCK / 1000000u) |
+                  I2C_CTLR2_ITEVTEN | I2C_CTLR2_ITBUFEN | I2C_CTLR2_ITERREN;
 
     NVIC_EnableIRQ(I2C1_EV_IRQn);
     NVIC_EnableIRQ(I2C1_ER_IRQn);
@@ -63,6 +65,8 @@ void I2C1_EV_IRQHandler(void)
     }
     if (status & I2C_STAR1_STOPF) {
         I2C1->CTLR1 = I2C_CTLR1_ACK | I2C_CTLR1_PE;
+    I2C1->CTLR2 = (uint16_t)(FUNCONF_SYSTEM_CORE_CLOCK / 1000000u) |
+                  I2C_CTLR2_ITEVTEN | I2C_CTLR2_ITBUFEN | I2C_CTLR2_ITERREN;
         if (rx_length > 0 && !rx_ready) {
             rx_ready_length = rx_length;
             rx_ready = true;
@@ -76,6 +80,8 @@ void I2C1_ER_IRQHandler(void)
 {
     I2C1->STAR1 = 0;
     I2C1->CTLR1 = I2C_CTLR1_ACK | I2C_CTLR1_PE;
+    I2C1->CTLR2 = (uint16_t)(FUNCONF_SYSTEM_CORE_CLOCK / 1000000u) |
+                  I2C_CTLR2_ITEVTEN | I2C_CTLR2_ITBUFEN | I2C_CTLR2_ITERREN;
     rx_length = 0;
     tx_length = 0;
 }
