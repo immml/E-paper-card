@@ -3,6 +3,7 @@
  * unverified; see README.md. */
 #include "ch32fun.h"
 #include "board.h"
+#include "control_service.h"
 #include "drv/soft_i2c.h"
 #include "frame.h"
 #include "i2c_slave.h"
@@ -48,33 +49,6 @@ static void esp_rom_rescue(void)
     funDigitalWrite(PIN_ESP_EN, FUN_LOW);
 }
 
-static void handle_requests(void)
-{
-    uint8_t raw[LOS_HEADER_SIZE + LOS_MAX_PAYLOAD + 2u];
-    uint8_t raw_length;
-    if (!i2c_slave_take_request(raw, sizeof(raw), &raw_length)) {
-        return;
-    }
-    los_frame_t request;
-    if (los_frame_decode(raw, raw_length, &request) != 0) {
-        return;
-    }
-
-    los_frame_t response = {0};
-    response.command = request.command;
-    response.sequence = request.sequence;
-    if (request.command == LOS_CMD_GET_POWER) {
-        response.length = 3;
-        response.payload[0] = (uint8_t)g_fsm.state;
-        response.payload[1] = g_pmic.percent;
-        response.payload[2] = g_pmic.vbus_good ? 1u : 0u;
-    }
-    uint8_t encoded[LOS_HEADER_SIZE + LOS_MAX_PAYLOAD + 2u];
-    size_t size = los_frame_encode(&response, encoded, sizeof(encoded));
-    if (size > 0) {
-        i2c_slave_set_response(encoded, (uint8_t)size);
-    }
-}
 
 static uint8_t read_keys(void)
 {
@@ -169,6 +143,7 @@ int main(void)
     uint32_t now_ms = 0;
     keys_init(&g_keys, now_ms);
     power_fsm_init(&g_fsm, usb_present);
+    control_service_init(&g_fsm, &g_pmic);
     if (usb_present) {
         g_fsm.state = PWR_BOOTING;
     }
@@ -186,6 +161,7 @@ int main(void)
         g_last_stable = g_keys.stable;
 
         for (uint8_t i = 0; i < count; ++i) {
+            control_service_on_key(events[i].index, events[i].type);
             execute(power_fsm_key_released(&g_fsm, events[i].index, events[i].type), now_ms);
         }
 
@@ -196,6 +172,7 @@ int main(void)
                 g_pmic = status;
             }
             if (g_pmic.vbus_good != was_usb) {
+                control_service_on_usb(g_pmic.vbus_good);
                 execute(power_fsm_usb_edge(&g_fsm, g_pmic.vbus_good), now_ms);
             }
         }
@@ -211,7 +188,7 @@ int main(void)
             }
         }
 
-        handle_requests();
+        control_service_poll();
         Delay_Ms(TICK_MS);
         now_ms += TICK_MS;
     }
