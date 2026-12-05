@@ -8,13 +8,21 @@
 #define CMD_STATUS_BAD_REQUEST 1u
 #define CMD_STATUS_UNAUTHORIZED 3u
 
+typedef enum {
+    REQUEST_NEW,
+    REQUEST_REPLAY,
+    REQUEST_CONFLICT
+} request_kind_t;
+
 static power_fsm_t *g_fsm;
 static pmic_status_t *g_pmic;
 static uint8_t g_last_sequence;
+static uint8_t g_last_command;
+static uint8_t g_last_length;
+static uint16_t g_last_payload_crc;
 static bool g_sequence_valid;
 static uint8_t g_cached_response[FRAME_BUFFER_SIZE];
 static uint8_t g_cached_response_length;
-static bool g_request_pending;
 
 static void set_response(const los_frame_t *request, uint8_t status,
                          const uint8_t *payload, uint8_t payload_length)
@@ -38,17 +46,27 @@ static void set_response(const los_frame_t *request, uint8_t status,
     }
 }
 
-static bool sequence_is_duplicate(uint8_t sequence)
+static request_kind_t classify_request(const los_frame_t *request)
 {
-    if (g_sequence_valid && sequence == g_last_sequence) {
-        if (g_cached_response_length != 0) {
-            i2c_slave_set_response(g_cached_response, g_cached_response_length);
+    uint16_t payload_crc = los_crc16(request->payload, request->length);
+    if (g_sequence_valid && request->sequence == g_last_sequence) {
+        if (request->command == g_last_command &&
+            request->length == g_last_length &&
+            payload_crc == g_last_payload_crc) {
+            if (g_cached_response_length != 0) {
+                i2c_slave_set_response(g_cached_response, g_cached_response_length);
+            }
+            return REQUEST_REPLAY;
         }
-        return true;
+        /* Same sequence, different content: never silently re-execute or replay. */
+        return REQUEST_CONFLICT;
     }
-    g_last_sequence = sequence;
+    g_last_sequence = request->sequence;
+    g_last_command = request->command;
+    g_last_length = request->length;
+    g_last_payload_crc = payload_crc;
     g_sequence_valid = true;
-    return false;
+    return REQUEST_NEW;
 }
 
 void control_service_init(power_fsm_t *fsm, pmic_status_t *pmic)
@@ -56,7 +74,7 @@ void control_service_init(power_fsm_t *fsm, pmic_status_t *pmic)
     g_fsm = fsm;
     g_pmic = pmic;
     g_sequence_valid = false;
-    g_request_pending = false;
+    g_cached_response_length = 0;
 }
 
 void control_service_on_key(key_index_t key, key_event_type_t type)
@@ -86,14 +104,14 @@ void control_service_poll(void)
         return;
     }
 
-    if (sequence_is_duplicate(request.sequence)) {
+    request_kind_t kind = classify_request(&request);
+    if (kind == REQUEST_REPLAY) {
         return;
     }
-    if (g_request_pending) {
+    if (kind == REQUEST_CONFLICT) {
         set_response(&request, CMD_STATUS_BAD_REQUEST, NULL, 0);
         return;
     }
-    g_request_pending = true;
 
     uint8_t response[8] = {0};
     uint8_t response_length = 0;
@@ -133,5 +151,4 @@ void control_service_poll(void)
     }
 
     set_response(&request, status, response, response_length);
-    g_request_pending = false;
 }

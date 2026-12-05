@@ -25,13 +25,17 @@ static bool g_battery_display;
 static uint32_t g_battery_until_ms;
 static uint32_t g_blink_ms;
 
-static void esp_run(void)
+static bool esp_run(void)
 {
+    funDigitalWrite(PIN_ESP_EN, FUN_HIGH);
     funDigitalWrite(PIN_ESP_BOOT, FUN_LOW);
-    /* DCDC1 supplies the ESP32 3V3 rail; EN alone cannot power it. */
-    pmic_set_esp_power(true);
+    /* 3V3 is the AXP2101 DCDC1 output; never release EN unless it is set. */
+    if (!pmic_set_esp_power(true)) {
+        return false;
+    }
     Delay_Ms(10);
     funDigitalWrite(PIN_ESP_EN, FUN_LOW);
+    return true;
 }
 
 static void esp_off(void)
@@ -41,13 +45,16 @@ static void esp_off(void)
     funDigitalWrite(PIN_ESP_EN, FUN_HIGH);
 }
 
-static void esp_rom_rescue(void)
+static bool esp_rom_rescue(void)
 {
     funDigitalWrite(PIN_ESP_EN, FUN_HIGH);
     funDigitalWrite(PIN_ESP_BOOT, FUN_HIGH);
-    pmic_set_esp_power(true);
+    if (!pmic_set_esp_power(true)) {
+        return false;
+    }
     Delay_Ms(100);
     funDigitalWrite(PIN_ESP_EN, FUN_LOW);
+    return true;
 }
 
 
@@ -75,13 +82,17 @@ static void execute(power_action_t action, uint32_t now_ms)
 {
     switch (action) {
     case ACT_ENABLE_ESP:
-        esp_run();
+        if (!esp_run()) {
+            esp_off(); /* PMIC rejected DCDC1: stay off and retry on next gesture. */
+        }
         break;
     case ACT_DISABLE_ESP:
         esp_off();
         break;
     case ACT_ROM_RESCUE:
-        esp_rom_rescue();
+        if (!esp_rom_rescue()) {
+            esp_off();
+        }
         break;
     case ACT_SHOW_BATTERY:
         show_battery(now_ms);
@@ -121,10 +132,11 @@ int main(void)
     /* The PMIC bus must be ready before touching DCDC1. */
     ws2812_init();
     soft_i2c_init();
+    g_pmic.percent = BATTERY_PERCENT_UNKNOWN;
     pmic_enable_fuel_gauge();
 
     bool usb_present = false;
-    for (uint8_t attempt = 0; attempt < 3; ++attempt) {
+    for (uint8_t attempt = 0; attempt < 5; ++attempt) {
         if (pmic_read_status(&g_pmic)) {
             usb_present = g_pmic.vbus_good;
             break;
@@ -135,7 +147,9 @@ int main(void)
     funDigitalWrite(PIN_ESP_BOOT, FUN_LOW);
     /* Kpower reads high when released; USB without a key press auto-boots. */
     if (usb_present && funDigitalRead(PIN_KPOWER)) {
-        esp_run();
+        if (!esp_run()) {
+            esp_off();
+        }
     } else {
         esp_off();
     }
@@ -167,14 +181,17 @@ int main(void)
         }
 
         if ((now_ms % PMIC_PERIOD_MS) == 0) {
-            bool was_usb = g_fsm.usb_present;
             pmic_status_t status;
             if (pmic_read_status(&status)) {
+                bool was_usb = g_fsm.usb_present;
                 g_pmic = status;
-            }
-            if (g_pmic.vbus_good != was_usb) {
-                control_service_on_usb(g_pmic.vbus_good);
-                execute(power_fsm_usb_edge(&g_fsm, g_pmic.vbus_good), now_ms);
+                if (g_pmic.vbus_good != was_usb) {
+                    control_service_on_usb(g_pmic.vbus_good);
+                    execute(power_fsm_usb_edge(&g_fsm, g_pmic.vbus_good), now_ms);
+                }
+            } else {
+                /* A failed read must not fabricate a USB edge. */
+                g_pmic.percent = BATTERY_PERCENT_UNKNOWN;
             }
         }
 
@@ -184,7 +201,7 @@ int main(void)
             } else {
                 bool blink = ((now_ms - g_blink_ms) / BLINK_PERIOD_MS) % 2u == 0u;
                 rgb_t leds[WS2812_COUNT];
-                ws2812_battery_pattern(g_pmic.percent, g_pmic.charging, blink, leds);
+                battery_led_pattern(g_pmic.percent, g_pmic.charging, blink, leds);
                 ws2812_show(leds);
             }
         }

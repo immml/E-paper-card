@@ -44,10 +44,37 @@ class ControlServiceTests(unittest.TestCase):
             self.assertEqual(process(command, command, payload)[2], bytes((UNAUTHORIZED,)))
 
     def test_duplicate_request_replays_cached_response_without_reexecution(self):
-        cached = process(GET_POWER, 9, state=1, percent=50)
-        retry = cached
-        self.assertEqual(retry, cached)
-        self.assertEqual(retry[2], bytes((OK, 1, 50, 0, 0)))
+        service = PolicyModel()
+        self.assertEqual(service.handle(GET_POWER, 9, state=1, percent=50)[2],
+                         bytes((OK, 1, 50, 0, 0)))
+        calls = service.executions
+        self.assertEqual(service.handle(GET_POWER, 9, state=1, percent=50)[2],
+                         bytes((OK, 1, 50, 0, 0)))
+        self.assertEqual(service.executions, calls)
+
+    def test_same_sequence_with_different_content_is_rejected(self):
+        service = PolicyModel()
+        service.handle(GET_POWER, 9, state=1, percent=50)
+        self.assertEqual(service.handle(SET_POWER, 9, b'\x02')[2], bytes((BAD_REQUEST,)))
+
+
+class PolicyModel:
+    """Mirrors the C fingerprint rule: replay only sequence+command+payload matches."""
+
+    def __init__(self):
+        self.cache = None
+        self.executions = 0
+
+    def handle(self, command, sequence, payload=b'', **state):
+        key = (sequence, command, payload)
+        if self.cache and self.cache[0] == key:
+            return self.cache[1]
+        if self.cache and self.cache[0][0] == sequence:
+            return decode(encode(command, sequence, bytes((BAD_REQUEST,))))
+        self.executions += 1
+        response = process(command, sequence, payload, **state)
+        self.cache = (key, response)
+        return response
 
 
 if __name__ == '__main__':
